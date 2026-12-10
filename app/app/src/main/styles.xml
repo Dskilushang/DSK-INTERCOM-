@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.RegieTalk" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#64E2D0</item>
+        <item name="android:statusBarColor">#0E1419</item>
+        <item name="android:navigationBarColor">#0E1419</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

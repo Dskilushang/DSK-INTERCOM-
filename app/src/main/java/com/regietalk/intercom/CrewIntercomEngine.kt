@@ -147,8 +147,8 @@ class CrewIntercomEngine(
             serviceName = "RegieTalk-${UUID.randomUUID().toString().take(7)}"
             serviceType = SERVICE_TYPE
             this.port = port
-            setAttribute("session", sessionName.take(48).toByteArray(Charsets.UTF_8))
-            setAttribute("host", localName.take(40).toByteArray(Charsets.UTF_8))
+            setAttribute("session", sessionName.take(48))
+            setAttribute("host", localName.take(40))
         }
         val registration = object : NsdManager.RegistrationListener {
             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {

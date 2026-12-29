@@ -224,9 +224,8 @@ class MainActivity : ComponentActivity() {
         callButton = transmitButton("APPEL", "MICRO OUVERT", Color.rgb(29, 145, 83), Color.WHITE)
         callButton.setOnClickListener {
             if (!micRequested) {
-                micRequested = true
-                updateTransmitControls(true)
                 callButton.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                statusText.text = "Demande d’émission · attente de l’autorisation du canal"
                 engine.startTalking(selectedTarget)
             }
         }

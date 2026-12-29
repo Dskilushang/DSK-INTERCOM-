@@ -6,13 +6,11 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -28,34 +26,45 @@ class MainActivity : ComponentActivity() {
     private lateinit var roomList: LinearLayout
     private lateinit var homePanel: LinearLayout
     private lateinit var sessionPanel: LinearLayout
-    private lateinit var targetList: LinearLayout
-    private lateinit var peerList: LinearLayout
+    private lateinit var operatorGrid: LinearLayout
     private lateinit var speakerText: TextView
-    private lateinit var talkButton: TextView
+    private lateinit var selectedTargetText: TextView
     private lateinit var sessionTitle: TextView
     private lateinit var crewCount: TextView
+    private lateinit var callButton: TextView
+    private lateinit var cutButton: TextView
 
     private var myId = "director"
     private var myName = "Régie"
     private var selectedTarget = "*"
+    private var micRequested = false
     private var connectedPeers: List<CrewIntercomEngine.CrewPeer> = emptyList()
 
     private val microphonePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         Toast.makeText(
             this,
-            if (granted) "Micro autorisé. Maintiens le bouton pour parler." else "L’accès au micro est nécessaire pour l’intercom.",
+            if (granted) "Micro autorisé. Appuie sur APPEL pour ouvrir le micro." else "L’accès au micro est nécessaire pour l’intercom.",
             Toast.LENGTH_LONG
         ).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(14, 20, 25)
-        window.navigationBarColor = Color.rgb(14, 20, 25)
+        window.statusBarColor = Color.rgb(12, 18, 23)
+        window.navigationBarColor = Color.rgb(12, 18, 23)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
         engine = CrewIntercomEngine(this, object : CrewIntercomEngine.Listener {
             override fun onStatus(message: String) {
                 statusText.text = message
+                if (message.contains("occupé", ignoreCase = true) ||
+                    message.contains("impossible", ignoreCase = true) ||
+                    message.contains("interrompu", ignoreCase = true) ||
+                    message.contains("perdue", ignoreCase = true)
+                ) {
+                    micRequested = false
+                    updateTransmitControls(false)
+                }
             }
 
             override fun onRoomsChanged(rooms: List<CrewIntercomEngine.FoundRoom>) {
@@ -64,7 +73,7 @@ class MainActivity : ComponentActivity() {
 
             override fun onPeersChanged(peers: List<CrewIntercomEngine.CrewPeer>) {
                 connectedPeers = peers
-                renderPeers()
+                renderOperators()
             }
 
             override fun onSpeakerChanged(speakerId: String?, targetId: String?) {
@@ -73,14 +82,20 @@ class MainActivity : ComponentActivity() {
 
             override fun onConnected(sessionName: String, localId: String, isHost: Boolean) {
                 myId = localId
-                myName = nameField.text.toString().trim().ifBlank { if (isHost) "Régie" else "Caméra" }
+                myName = nameField.text.toString().trim().ifBlank { if (isHost) "Régie" else "Opérateur" }
                 selectedTarget = "*"
+                micRequested = false
                 sessionTitle.text = sessionName
                 homePanel.visibility = View.GONE
                 sessionPanel.visibility = View.VISIBLE
-                statusText.text = if (isHost) "Régie prête · partage le même Wi-Fi local ou hotspot" else "Connecté · écoute active, aucun appel à décrocher"
-                renderPeers()
+                statusText.text = if (isHost) {
+                    "Régie active · réseau local utilisé par le prototype actuel"
+                } else {
+                    "Connecté · réception automatique"
+                }
+                renderOperators()
                 renderSpeaker(null, null)
+                updateTransmitControls(false)
             }
 
             override fun onPermissionNeeded() {
@@ -92,12 +107,12 @@ class MainActivity : ComponentActivity() {
 
     private fun buildUi() {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.rgb(14, 20, 25))
+            setBackgroundColor(Color.rgb(12, 18, 23))
             isFillViewport = true
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(24))
+            setPadding(dp(16), dp(16), dp(16), dp(22))
         }
         scroll.addView(root)
 
@@ -106,61 +121,63 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val mark = TextView(this).apply {
-            text = "R"
-            textSize = 24f
+            text = "D"
+            textSize = 23f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(11, 20, 23))
+            setTextColor(Color.rgb(12, 18, 23))
             gravity = Gravity.CENTER
-            background = rounded(Color.rgb(100, 226, 208), 12)
+            background = rounded(Color.rgb(91, 211, 190), 13)
         }
-        brandRow.addView(mark, LinearLayout.LayoutParams(dp(44), dp(44)))
+        brandRow.addView(mark, LinearLayout.LayoutParams(dp(46), dp(46)))
         val brandText = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
         }
-        brandText.addView(label("RÉGIE TALK", 18f, Color.WHITE, true))
-        brandText.addView(label("INTERCOM LOCAL · SANS CRÉDIT", 10f, Color.rgb(145, 163, 173), true))
-        brandRow.addView(brandText)
+        brandText.addView(label("DSK INTERCOM", 19f, Color.WHITE, true))
+        brandText.addView(label("TALKIE-WALKIE NUMÉRIQUE", 10f, Color.rgb(145, 163, 173), true))
+        brandRow.addView(brandText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        brandRow.addView(label("ANDROID", 9f, Color.rgb(91, 211, 190), true))
         root.addView(brandRow)
         root.addView(space(18))
 
-        statusText = label("Prêt · crée une régie ou recherche une session locale", 13f, Color.rgb(197, 210, 216), false).apply {
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = rounded(Color.rgb(28, 39, 47), 10)
+        statusText = label("Prêt · crée une régie ou recherche une session", 12f, Color.rgb(197, 210, 216), false).apply {
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            background = rounded(Color.rgb(27, 39, 47), 10)
         }
         root.addView(statusText, fullWidth())
         root.addView(space(16))
 
-        homePanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        homePanel.addView(label("Ton nom dans la régie", 12f, Color.rgb(157, 174, 183), true))
-        homePanel.addView(space(6))
-        nameField = editField("Ex. Régie ou Caméra 1", "Régie")
+        homePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        homePanel.addView(label("IDENTIFICATION DU POSTE", 10f, Color.rgb(145, 163, 173), true))
+        homePanel.addView(space(7))
+        nameField = editField("Nom du poste", "Régie")
         homePanel.addView(nameField, fullWidth())
-        homePanel.addView(space(12))
-        homePanel.addView(label("Nom de la session", 12f, Color.rgb(157, 174, 183), true))
-        homePanel.addView(space(6))
-        sessionField = editField("Ex. Tournage Spot Pub", "Régie du tournage")
+        homePanel.addView(space(13))
+        homePanel.addView(label("NOM DE LA SESSION", 10f, Color.rgb(145, 163, 173), true))
+        homePanel.addView(space(7))
+        sessionField = editField("Ex. Culte du dimanche", "Culte")
         homePanel.addView(sessionField, fullWidth())
-        homePanel.addView(space(14))
+        homePanel.addView(space(16))
 
         val hostButton = actionButton("CRÉER UNE RÉGIE", primary = true)
         hostButton.setOnClickListener {
             val name = nameField.text.toString().trim().ifBlank { "Régie" }
-            val session = sessionField.text.toString().trim().ifBlank { "Régie locale" }
+            val session = sessionField.text.toString().trim().ifBlank { "Culte" }
             engine.hostSession(name, session)
         }
         homePanel.addView(hostButton, fullWidth(54))
         homePanel.addView(space(9))
-        val searchButton = actionButton("RECHERCHER UNE RÉGIE LOCALE")
+        val searchButton = actionButton("RECHERCHER UNE RÉGIE")
         searchButton.setOnClickListener { engine.startDiscovery() }
         homePanel.addView(searchButton, fullWidth(48))
-        homePanel.addView(space(8))
-        homePanel.addView(label("Mode hors ligne : les téléphones doivent être sur le même Wi-Fi local ou hotspot. Internet et forfait mobile ne sont pas utilisés par l’intercom.", 11f, Color.rgb(133, 153, 163), false))
-        homePanel.addView(space(15))
-        homePanel.addView(label("RÉGIES DÉTECTÉES", 10f, Color.rgb(145, 163, 173), true))
-        homePanel.addView(space(6))
+        homePanel.addView(space(13))
+        homePanel.addView(label(
+            "Le prototype actuel utilise le réseau Wi-Fi local ou un hotspot, sans Internet ni forfait mobile. Le transport Bluetooth reste à développer.",
+            11f, Color.rgb(133, 153, 163), false
+        ))
+        homePanel.addView(space(18))
+        homePanel.addView(label("RÉGIES DISPONIBLES", 10f, Color.rgb(145, 163, 173), true))
+        homePanel.addView(space(7))
         roomList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         homePanel.addView(roomList, fullWidth())
         root.addView(homePanel)
@@ -169,90 +186,87 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        sessionPanel.addView(label("SESSION CONNECTÉE", 10f, Color.rgb(145, 163, 173), true))
-        sessionPanel.addView(space(4))
-        sessionTitle = label("Régie", 22f, Color.WHITE, true)
-        sessionPanel.addView(sessionTitle)
-        sessionPanel.addView(space(5))
-        crewCount = label("1 / 6 personnes", 11f, Color.rgb(157, 174, 183), false)
-        sessionPanel.addView(crewCount)
-        sessionPanel.addView(space(15))
 
-        sessionPanel.addView(label("QUI EST DANS LA RÉGIE", 10f, Color.rgb(145, 163, 173), true))
-        sessionPanel.addView(space(7))
-        peerList = LinearLayout(this).apply {
+        val radioDisplay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.rgb(24, 33, 40), 10)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(17), dp(15), dp(17), dp(15))
+            background = rounded(Color.rgb(35, 53, 61), 15, Color.rgb(63, 91, 98))
         }
-        sessionPanel.addView(peerList, fullWidth())
-        sessionPanel.addView(space(16))
-
-        sessionPanel.addView(label("DESTINATAIRE", 10f, Color.rgb(145, 163, 173), true))
-        sessionPanel.addView(space(7))
-        targetList = LinearLayout(this).apply {
+        val displayTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val targetScroller = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(targetList)
-        }
-        sessionPanel.addView(targetScroller, fullWidth(48))
-        sessionPanel.addView(space(14))
+        displayTop.addView(label("SESSION RADIO", 9f, Color.rgb(176, 198, 205), true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        crewCount = label("1 / 6 POSTES", 10f, Color.rgb(112, 224, 169), true)
+        displayTop.addView(crewCount)
+        radioDisplay.addView(displayTop)
+        radioDisplay.addView(space(9))
+        sessionTitle = label("CULTE", 13f, Color.rgb(206, 222, 225), true)
+        radioDisplay.addView(sessionTitle)
+        radioDisplay.addView(space(2))
+        radioDisplay.addView(label("CANAL DE COMMUNICATION", 9f, Color.rgb(154, 180, 188), true))
+        radioDisplay.addView(space(1))
+        selectedTargetText = label("TOUS LES POSTES", 25f, Color.rgb(174, 244, 211), true)
+        radioDisplay.addView(selectedTargetText)
+        radioDisplay.addView(space(8))
+        speakerText = label("●  EN ÉCOUTE · CANAL LIBRE", 11f, Color.rgb(112, 224, 169), true)
+        radioDisplay.addView(speakerText)
+        sessionPanel.addView(radioDisplay, fullWidth())
+        sessionPanel.addView(space(19))
 
-        speakerText = label("Canal libre · écoute active", 13f, Color.rgb(197, 210, 216), true).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+        sessionPanel.addView(label("COMMANDES RADIO", 10f, Color.rgb(145, 163, 173), true))
+        sessionPanel.addView(space(9))
+        val controlsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        sessionPanel.addView(speakerText, fullWidth())
-        sessionPanel.addView(space(10))
-
-        talkButton = TextView(this).apply {
-            text = "MAINTENIR\nPOUR PARLER"
-            textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(10, 22, 24))
-            gravity = Gravity.CENTER
-            background = rounded(Color.rgb(100, 226, 208), 28)
-            elevation = dp(4).toFloat()
-            setOnTouchListener { view, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                        view.isPressed = true
-                        engine.startTalking(selectedTarget)
-                        talkButton.text = "TU PARLES…\nRELÂCHE POUR FINIR"
-                        true
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        view.isPressed = false
-                        engine.stopTalking()
-                        talkButton.text = "MAINTENIR\nPOUR PARLER"
-                        true
-                    }
-                    else -> true
-                }
+        callButton = transmitButton("APPEL", "MICRO OUVERT", Color.rgb(29, 145, 83), Color.WHITE)
+        callButton.setOnClickListener {
+            if (!micRequested) {
+                micRequested = true
+                updateTransmitControls(true)
+                callButton.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                engine.startTalking(selectedTarget)
             }
         }
-        val talkHolder = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        cutButton = transmitButton("COUPÉ", "MICRO FERMÉ", Color.rgb(174, 48, 55), Color.WHITE)
+        cutButton.setOnClickListener {
+            engine.stopTalking()
+            micRequested = false
+            updateTransmitControls(false)
+            speakerText.text = "●  MICRO COUPÉ · EN ÉCOUTE"
+            speakerText.setTextColor(Color.rgb(112, 224, 169))
         }
-        talkHolder.addView(talkButton, LinearLayout.LayoutParams(dp(250), dp(106)))
-        sessionPanel.addView(talkHolder, fullWidth())
-        sessionPanel.addView(space(8))
-        sessionPanel.addView(label("La réception est automatique. Pour répondre, maintiens le bouton comme un talkie-walkie; aucun appel à décrocher.", 11f, Color.rgb(133, 153, 163), false).apply { gravity = Gravity.CENTER })
-        sessionPanel.addView(space(18))
+        controlsRow.addView(callButton, LinearLayout.LayoutParams(0, dp(104), 1f).apply { rightMargin = dp(7) })
+        controlsRow.addView(cutButton, LinearLayout.LayoutParams(0, dp(104), 1f).apply { leftMargin = dp(7) })
+        sessionPanel.addView(controlsRow, fullWidth())
+        sessionPanel.addView(space(21))
 
-        val leaveButton = actionButton("QUITTER LA RÉGIE", danger = true)
-        leaveButton.setOnClickListener {
-            engine.leaveSession()
-            sessionPanel.visibility = View.GONE
-            homePanel.visibility = View.VISIBLE
-            roomList.removeAllViews()
-            statusText.text = "Déconnecté · aucune communication téléphonique utilisée"
+        val keypadHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
+        keypadHeader.addView(label("SÉLECTION DES OPÉRATEURS", 10f, Color.rgb(145, 163, 173), true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        keypadHeader.addView(label("PAVÉ 1–6", 9f, Color.rgb(91, 211, 190), true))
+        sessionPanel.addView(keypadHeader)
+        sessionPanel.addView(space(9))
+        operatorGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        sessionPanel.addView(operatorGrid, fullWidth())
+        sessionPanel.addView(space(12))
+
+        val allButton = actionButton("APPEL GÉNÉRAL · TOUS LES POSTES")
+        allButton.setOnClickListener {
+            selectedTarget = "*"
+            selectedTargetText.text = "TOUS LES POSTES"
+            renderOperators()
+        }
+        sessionPanel.addView(allButton, fullWidth(46))
+        sessionPanel.addView(space(12))
+
+        val leaveButton = actionButton("QUITTER LA SESSION", danger = true)
+        leaveButton.setOnClickListener { leaveCurrentSession() }
         sessionPanel.addView(leaveButton, fullWidth(46))
         root.addView(sessionPanel)
 
@@ -262,7 +276,7 @@ class MainActivity : ComponentActivity() {
     private fun renderRooms(rooms: List<CrewIntercomEngine.FoundRoom>) {
         roomList.removeAllViews()
         if (rooms.isEmpty()) {
-            roomList.addView(label("Aucune session détectée pour le moment.", 11f, Color.rgb(133, 153, 163), false).apply {
+            roomList.addView(label("Aucune régie détectée pour le moment.", 11f, Color.rgb(133, 153, 163), false).apply {
                 setPadding(dp(8), dp(10), dp(8), dp(10))
             })
             return
@@ -271,80 +285,145 @@ class MainActivity : ComponentActivity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(8), dp(8), dp(8))
-                background = rounded(Color.rgb(24, 33, 40), 10)
+                setPadding(dp(12), dp(10), dp(9), dp(10))
+                background = rounded(Color.rgb(24, 35, 42), 11)
             }
             val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             info.addView(label(room.sessionName, 14f, Color.WHITE, true))
-            info.addView(label("Hôte : ${room.hostName}", 10f, Color.rgb(145, 163, 173), false))
+            info.addView(label("Régie : ${room.hostName}", 10f, Color.rgb(145, 163, 173), false))
             row.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             val join = actionButton("REJOINDRE", primary = true, compact = true)
             join.setOnClickListener {
-                val name = nameField.text.toString().trim().ifBlank { "Caméra" }
+                val name = nameField.text.toString().trim().ifBlank { "Opérateur" }
                 engine.joinRoom(room, name)
             }
-            row.addView(join, LinearLayout.LayoutParams(dp(96), dp(40)))
-            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            params.bottomMargin = dp(7)
+            row.addView(join, LinearLayout.LayoutParams(dp(102), dp(42)))
+            val params = fullWidth()
+            params.bottomMargin = dp(8)
             roomList.addView(row, params)
         }
     }
 
-    private fun renderPeers() {
-        if (!::peerList.isInitialized) return
-        peerList.removeAllViews()
-        val peers = connectedPeers
-        if (selectedTarget != "*" && peers.none { it.id == selectedTarget }) selectedTarget = "*"
-        crewCount.text = "${peers.size} / 6 personnes connectées"
-        if (peers.isEmpty()) {
-            peerList.addView(label("En attente des caméramans…", 11f, Color.rgb(133, 153, 163), false).apply {
-                setPadding(dp(4), dp(8), dp(4), dp(8))
-            })
-        } else {
-            peers.forEach { peer ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(4), dp(8), dp(4), dp(8))
-                }
-                val role = if (peer.isDirector) "RÉGIE" else "CAMÉRA"
-                row.addView(label(role, 9f, Color.rgb(100, 226, 208), true), LinearLayout.LayoutParams(dp(62), ViewGroup.LayoutParams.WRAP_CONTENT))
-                row.addView(label(peer.name, 13f, Color.WHITE, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                row.addView(label(if (peer.id == myId) "TOI" else "CONNECTÉ", 9f, Color.rgb(145, 163, 173), false))
-                peerList.addView(row, fullWidth())
-            }
+    private fun renderOperators() {
+        if (!::operatorGrid.isInitialized) return
+        operatorGrid.removeAllViews()
+        val ordered = connectedPeers.sortedBy { if (it.isDirector) 0 else 1 }
+        crewCount.text = "${connectedPeers.size} / 6 POSTES"
+        if (selectedTarget != "*" && ordered.none { it.id == selectedTarget }) {
+            selectedTarget = "*"
+            selectedTargetText.text = "TOUS LES POSTES"
         }
-        renderTargets(peers)
-    }
 
-    private fun renderTargets(peers: List<CrewIntercomEngine.CrewPeer>) {
-        targetList.removeAllViews()
-        val destinations = mutableListOf(Pair("*", "TOUS"))
-        destinations.addAll(peers.filter { it.id != myId }.map { it.id to it.name.take(10).uppercase() })
-        destinations.forEachIndexed { index, (id, title) ->
-            val button = actionButton(title, primary = id == selectedTarget, compact = true)
-            button.setOnClickListener {
-                selectedTarget = id
-                renderTargets(connectedPeers)
+        val slots = (0 until 6).map { index -> ordered.getOrNull(index) }
+        slots.chunked(3).forEachIndexed { rowIndex, rowPeers ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
-            val params = LinearLayout.LayoutParams(dp(92), dp(42))
-            if (index > 0) params.leftMargin = dp(5)
-            targetList.addView(button, params)
+            rowPeers.forEachIndexed { columnIndex, peer ->
+                val slotIndex = rowIndex * 3 + columnIndex + 1
+                val title = when {
+                    peer == null -> "EN ATTENTE"
+                    peer.isDirector -> "RÉGIE"
+                    else -> peer.name.uppercase().take(13)
+                }
+                val tile = operatorButton(slotIndex, title, peer != null && peer.id == selectedTarget, peer != null)
+                tile.setOnClickListener {
+                    if (peer != null && peer.id != myId) {
+                        selectedTarget = peer.id
+                        selectedTargetText.text = title
+                        renderOperators()
+                    } else if (peer != null) {
+                        Toast.makeText(this, "C’est votre propre poste.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                row.addView(tile, LinearLayout.LayoutParams(0, dp(76), 1f).apply {
+                    if (columnIndex > 0) leftMargin = dp(7)
+                    if (columnIndex < 2) rightMargin = dp(7)
+                })
+            }
+            val rowParams = fullWidth()
+            if (rowIndex > 0) rowParams.topMargin = dp(8)
+            operatorGrid.addView(row, rowParams)
         }
     }
 
     private fun renderSpeaker(speakerId: String?, targetId: String?) {
         if (!::speakerText.isInitialized) return
         if (speakerId.isNullOrBlank()) {
-            speakerText.text = "Canal libre · écoute active"
-            speakerText.setTextColor(Color.rgb(197, 210, 216))
+            speakerText.text = "●  EN ÉCOUTE · CANAL LIBRE"
+            speakerText.setTextColor(Color.rgb(112, 224, 169))
+            micRequested = false
+            updateTransmitControls(false)
             return
         }
-        val speakerName = connectedPeers.firstOrNull { it.id == speakerId }?.name ?: if (speakerId == myId) myName else "Un membre"
-        val destination = if (targetId == "*") "tout le monde" else connectedPeers.firstOrNull { it.id == targetId }?.name ?: if (targetId == myId) myName else "la régie"
-        speakerText.text = if (speakerId == myId) "TU PARLES À $destination" else "$speakerName parle à $destination"
-        speakerText.setTextColor(Color.rgb(100, 226, 208))
+        val speakerName = connectedPeers.firstOrNull { it.id == speakerId }?.name
+            ?: if (speakerId == myId) myName else "Un opérateur"
+        val destination = if (targetId == "*") "tous les postes"
+            else connectedPeers.firstOrNull { it.id == targetId }?.name ?: "un poste privé"
+        if (speakerId == myId) {
+            micRequested = true
+            speakerText.text = "●  VOUS TRANSMETTEZ VERS ${destination.uppercase()}"
+            speakerText.setTextColor(Color.rgb(174, 244, 211))
+            updateTransmitControls(true)
+        } else {
+            micRequested = false
+            speakerText.text = "●  ${speakerName.uppercase()} TRANSMET"
+            speakerText.setTextColor(Color.rgb(255, 207, 125))
+            updateTransmitControls(false)
+        }
     }
+
+    private fun updateTransmitControls(open: Boolean) {
+        if (!::callButton.isInitialized || !::cutButton.isInitialized) return
+        callButton.alpha = if (open) 0.62f else 1f
+        cutButton.alpha = if (open) 1f else 0.62f
+    }
+
+    private fun leaveCurrentSession() {
+        engine.stopTalking()
+        micRequested = false
+        engine.leaveSession()
+        connectedPeers = emptyList()
+        sessionPanel.visibility = View.GONE
+        homePanel.visibility = View.VISIBLE
+        roomList.removeAllViews()
+        statusText.text = "Déconnecté · aucune communication téléphonique"
+    }
+
+    private fun transmitButton(title: String, subtitle: String, color: Int, textColor: Int): TextView =
+        TextView(this).apply {
+            text = "$title\n$subtitle"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(textColor)
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(3).toFloat(), 1f)
+            background = rounded(color, 16)
+            elevation = dp(3).toFloat()
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+        }
+
+    private fun operatorButton(number: Int, title: String, selected: Boolean, connected: Boolean): TextView =
+        TextView(this).apply {
+            text = "$number\n$title"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setTextColor(if (connected) Color.WHITE else Color.rgb(111, 128, 137))
+            background = rounded(
+                if (selected) Color.rgb(44, 93, 81) else Color.rgb(27, 39, 47),
+                12,
+                if (selected) Color.rgb(91, 211, 190) else Color.rgb(54, 70, 79)
+            )
+            alpha = if (connected) 1f else 0.72f
+            isClickable = connected
+            isFocusable = connected
+            setPadding(dp(5), dp(7), dp(5), dp(7))
+        }
 
     private fun editField(hintText: String, value: String): EditText = EditText(this).apply {
         hint = hintText
@@ -353,47 +432,50 @@ class MainActivity : ComponentActivity() {
         setHintTextColor(Color.rgb(111, 130, 141))
         textSize = 14f
         setSingleLine(true)
-        setPadding(dp(12), dp(8), dp(12), dp(8))
-        background = rounded(Color.rgb(25, 35, 42), 9, Color.rgb(48, 64, 72))
+        setPadding(dp(12), dp(9), dp(12), dp(9))
+        background = rounded(Color.rgb(25, 35, 42), 10, Color.rgb(48, 64, 72))
     }
 
-    private fun actionButton(textValue: String, primary: Boolean = false, danger: Boolean = false, compact: Boolean = false): Button = Button(this).apply {
-        text = textValue
-        textSize = if (compact) 10f else 12f
-        isAllCaps = false
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(when {
-            primary -> Color.rgb(10, 22, 24)
-            danger -> Color.rgb(255, 132, 119)
-            else -> Color.rgb(225, 233, 237)
-        })
-        background = rounded(
-            when {
-                primary -> Color.rgb(100, 226, 208)
-                else -> Color.rgb(31, 43, 51)
-            },
-            10,
-            if (danger) Color.rgb(122, 56, 54) else Color.rgb(51, 68, 77)
-        )
-        minHeight = dp(if (compact) 38 else 46)
-        setPadding(dp(10), dp(3), dp(10), dp(3))
-    }
+    private fun actionButton(textValue: String, primary: Boolean = false, danger: Boolean = false, compact: Boolean = false): Button =
+        Button(this).apply {
+            text = textValue
+            textSize = if (compact) 10f else 12f
+            isAllCaps = false
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(when {
+                primary -> Color.rgb(10, 22, 24)
+                danger -> Color.rgb(255, 153, 145)
+                else -> Color.rgb(225, 233, 237)
+            })
+            background = rounded(
+                if (primary) Color.rgb(91, 211, 190) else Color.rgb(31, 43, 51),
+                11,
+                if (danger) Color.rgb(122, 56, 54) else Color.rgb(51, 68, 77)
+            )
+            minHeight = dp(if (compact) 38 else 46)
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+        }
 
-    private fun label(textValue: String, size: Float, color: Int, bold: Boolean): TextView = TextView(this).apply {
-        text = textValue
-        textSize = size
-        setTextColor(color)
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-    }
+    private fun label(textValue: String, size: Float, color: Int, bold: Boolean): TextView =
+        TextView(this).apply {
+            text = textValue
+            textSize = size
+            setTextColor(color)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
 
-    private fun rounded(color: Int, radius: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(radius).toFloat()
-        if (stroke != null) setStroke(dp(1), stroke)
-    }
+    private fun rounded(color: Int, radius: Int, stroke: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != null) setStroke(dp(1), stroke)
+        }
 
     private fun fullWidth(height: Int = ViewGroup.LayoutParams.WRAP_CONTENT) =
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (height == ViewGroup.LayoutParams.WRAP_CONTENT) height else dp(height))
+        LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (height == ViewGroup.LayoutParams.WRAP_CONTENT) height else dp(height)
+        )
 
     private fun space(height: Int): View = View(this).apply {
         layoutParams = LinearLayout.LayoutParams(1, dp(height))
@@ -403,9 +485,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onBackPressed() {
         if (::sessionPanel.isInitialized && sessionPanel.visibility == View.VISIBLE) {
-            engine.leaveSession()
-            sessionPanel.visibility = View.GONE
-            homePanel.visibility = View.VISIBLE
+            leaveCurrentSession()
         } else {
             super.onBackPressed()
         }
